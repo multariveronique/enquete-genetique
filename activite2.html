@@ -818,9 +818,9 @@
     <!-- GUIDE BANNER -->
     <div class="manipulation-guide-banner">
       <div>
-        <h2>🔬 Reconstitution Expérimentale d'une Cellule-Œuf (Glisser-Déposer)</h2>
+        <h2>🔬 Reconstitution Expérimentale d'une Cellule-Œuf (Glisser ou Cliquer)</h2>
         <p id="instruction-banner-text">
-          <strong>Consigne :</strong> Déplacez la <strong>Membrane</strong> (🥢), le <strong>Cytoplasme</strong> (💧), puis le <strong>Noyau</strong> (🔬) de votre choix depuis les lapines donneuses vers la <strong>boîte de Pétri en dessous</strong> !
+          <strong>Consigne :</strong> Déposez la <strong>Membrane</strong> (🥢), le <strong>Cytoplasme</strong> (💧), puis le <strong>Noyau</strong> (🔬) de votre choix vers la <strong>boîte de Pétri en dessous</strong> (glissez-les ou cliquez simplement dessus) !
         </p>
       </div>
       <div class="status-badge-step" id="step-badge-indicator">
@@ -875,15 +875,15 @@
 
         <!-- 3 PASTILLES TACTILES DÉPLAÇABLES -->
         <div class="draggables-strip">
-          <div class="drag-pill" data-type="membrane" data-color="white">
+          <div class="drag-pill" draggable="true" data-type="membrane" data-color="white" title="Glisser ou cliquer pour déposer la Membrane Rose">
             <span>🥢 Membrane Rose</span>
             <span class="drag-handle-icon">⠿</span>
           </div>
-          <div class="drag-pill" data-type="cytoplasm" data-color="white">
+          <div class="drag-pill" draggable="true" data-type="cytoplasm" data-color="white" title="Glisser ou cliquer pour déposer le Cytoplasme Rose">
             <span>💧 Cytoplasme Rose</span>
             <span class="drag-handle-icon">⠿</span>
           </div>
-          <div class="drag-pill" data-type="nucleus" data-color="white">
+          <div class="drag-pill" draggable="true" data-type="nucleus" data-color="white" title="Glisser ou cliquer pour injecter le Noyau Rose">
             <span>🔬 Noyau Rose (Albinos)</span>
             <span class="drag-handle-icon">⠿</span>
           </div>
@@ -934,15 +934,15 @@
 
         <!-- 3 PASTILLES TACTILES DÉPLAÇABLES -->
         <div class="draggables-strip">
-          <div class="drag-pill" data-type="membrane" data-color="black">
+          <div class="drag-pill" draggable="true" data-type="membrane" data-color="black" title="Glisser ou cliquer pour déposer la Membrane Marron">
             <span>🥢 Membrane Marron</span>
             <span class="drag-handle-icon">⠿</span>
           </div>
-          <div class="drag-pill" data-type="cytoplasm" data-color="black">
+          <div class="drag-pill" draggable="true" data-type="cytoplasm" data-color="black" title="Glisser ou cliquer pour déposer le Cytoplasme Marron">
             <span>💧 Cytoplasme Marron</span>
             <span class="drag-handle-icon">⠿</span>
           </div>
-          <div class="drag-pill" data-type="nucleus" data-color="black">
+          <div class="drag-pill" draggable="true" data-type="nucleus" data-color="black" title="Glisser ou cliquer pour injecter le Noyau Noir">
             <span>🔬 Noyau Marron/Noir</span>
             <span class="drag-handle-icon">⠿</span>
           </div>
@@ -1327,21 +1327,53 @@
        DRAG AND DROP ENGINE (POINTER EVENTS FOR TOUCH + MOUSE)
        ============================================================ */
     let draggingItem = null; // { type, color }
+    let lastDropTimestamp = 0;
     const dragGhost = document.getElementById('drag-ghost');
 
     function initDragAndDrop() {
       const draggables = document.querySelectorAll('.draggable-part, .drag-pill');
       
       draggables.forEach(el => {
+        // 1. CLIC DIRECT / TAP : transfert immédiat vers la boîte de Pétri
+        el.addEventListener('click', (e) => {
+          if (isAnimating) return;
+          const now = Date.now();
+          if (now - lastDropTimestamp < 350) return; // évite le double-déclenchement après un drag
+          const type = el.getAttribute('data-type');
+          const color = el.getAttribute('data-color');
+          if (!type || !color) return;
+          lastDropTimestamp = now;
+          handleDrop(type, color);
+        });
+
+        // 2. HTML5 DRAG & DROP (Standard navigateurs bureau)
+        el.addEventListener('dragstart', (e) => {
+          if (isAnimating) { e.preventDefault(); return; }
+          const type = el.getAttribute('data-type');
+          const color = el.getAttribute('data-color');
+          if (!type || !color) return;
+          draggingItem = { type, color };
+          if (e.dataTransfer) {
+            e.dataTransfer.setData('text/plain', JSON.stringify({ type, color }));
+            e.dataTransfer.effectAllowed = 'copyMove';
+          }
+          playBeep(450, 0.05);
+        });
+
+        el.addEventListener('dragend', () => {
+          draggingItem = null;
+          if (destinationDish) destinationDish.classList.remove('drag-hover');
+        });
+
+        // 3. POINTER EVENTS (Glisser fluide souris, pavé tactile & tactile/iPad)
         el.addEventListener('pointerdown', (e) => {
           if (isAnimating) return;
           const type = el.getAttribute('data-type');
           const color = el.getAttribute('data-color');
           if (!type || !color) return;
 
-          // Start dragging
           draggingItem = { type, color };
-          el.setPointerCapture(e.pointerId);
+          try { el.setPointerCapture(e.pointerId); } catch (err) {}
 
           createGhost(type, color);
           updateGhostPosition(e.clientX, e.clientY);
@@ -1354,29 +1386,29 @@
             updateGhostPosition(ev.clientX, ev.clientY);
 
             // Check if hovering destination dish
-            const dishRect = destinationDish.getBoundingClientRect();
-            if (ev.clientX >= dishRect.left && ev.clientX <= dishRect.right &&
-                ev.clientY >= dishRect.top && ev.clientY <= dishRect.bottom) {
-              destinationDish.classList.add('drag-hover');
-            } else {
-              destinationDish.classList.remove('drag-hover');
+            if (destinationDish) {
+              const dishRect = destinationDish.getBoundingClientRect();
+              if (ev.clientX >= dishRect.left && ev.clientX <= dishRect.right &&
+                  ev.clientY >= dishRect.top && ev.clientY <= dishRect.bottom) {
+                destinationDish.classList.add('drag-hover');
+              } else {
+                destinationDish.classList.remove('drag-hover');
+              }
             }
           };
 
           const onPointerUp = (ev) => {
-            el.releasePointerCapture(e.pointerId);
+            try { el.releasePointerCapture(e.pointerId); } catch (err) {}
             window.removeEventListener('pointermove', onPointerMove);
             window.removeEventListener('pointerup', onPointerUp);
             window.removeEventListener('pointercancel', onPointerUp);
 
             dragGhost.style.display = 'none';
-            const wasHovering = destinationDish.classList.contains('drag-hover');
-            destinationDish.classList.remove('drag-hover');
+            const wasHovering = destinationDish ? destinationDish.classList.contains('drag-hover') : false;
+            if (destinationDish) destinationDish.classList.remove('drag-hover');
 
-            if (wasHovering && draggingItem) {
-              handleDrop(draggingItem.type, draggingItem.color);
-            } else {
-              // Click fallback: if dropped in place, transfer directly
+            if (draggingItem) {
+              lastDropTimestamp = Date.now();
               handleDrop(draggingItem.type, draggingItem.color);
             }
             draggingItem = null;
@@ -1387,6 +1419,40 @@
           window.addEventListener('pointercancel', onPointerUp);
         });
       });
+
+      // Récepteur de glisser-déposer sur la Boîte de Pétri
+      if (destinationDish) {
+        destinationDish.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+          destinationDish.classList.add('drag-hover');
+        });
+
+        destinationDish.addEventListener('dragleave', () => {
+          destinationDish.classList.remove('drag-hover');
+        });
+
+        destinationDish.addEventListener('drop', (e) => {
+          e.preventDefault();
+          destinationDish.classList.remove('drag-hover');
+          if (isAnimating) return;
+          try {
+            const raw = e.dataTransfer ? e.dataTransfer.getData('text/plain') : null;
+            if (raw) {
+              const data = JSON.parse(raw);
+              if (data && data.type && data.color) {
+                lastDropTimestamp = Date.now();
+                handleDrop(data.type, data.color);
+                return;
+              }
+            }
+          } catch (err) {}
+          if (draggingItem) {
+            lastDropTimestamp = Date.now();
+            handleDrop(draggingItem.type, draggingItem.color);
+          }
+        });
+      }
     }
 
     function createGhost(type, color) {
@@ -1708,9 +1774,11 @@
     }
 
     // Initialize drag and drop on page load
-    window.addEventListener('DOMContentLoaded', () => {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initDragAndDrop);
+    } else {
       initDragAndDrop();
-    });
+    }
   
     /* VALIDATION DE LA DÉDUCTION PAR L'ÉLÈVE */
     function validateRabbitDeduction() {
@@ -1724,7 +1792,7 @@
 
       if (selected.value === 'noyau') {
         playChime();
-        fb.innerHTML = '<span style="color:#10b981;">✅ BRAVO ! Tu as déduit toi-même que seul le NOYAU transmet l'information génétique (ADN) ! Voici la synthèse officielle :</span>';
+        fb.innerHTML = '<span style="color:#10b981;">✅ BRAVO ! Tu as déduit toi-même que seul le NOYAU transmet l\'information génétique (ADN) ! Voici la synthèse officielle :</span>';
         const box = document.getElementById('student-notebook-box-act2');
         if (box) {
           box.style.display = 'block';
@@ -1734,7 +1802,7 @@
         }
       } else {
         playBeep(180, 0.2);
-        fb.innerHTML = '<span style="color:#f43f5e;">❌ Réfléchis bien : peu importe d'où viennent la membrane, le cytoplasme ou la mère porteuse, le lapereau a TOUJOURS la couleur de la lapine qui a donné son NOYAU !</span>';
+        fb.innerHTML = '<span style="color:#f43f5e;">❌ Réfléchis bien : peu importe d\'où viennent la membrane, le cytoplasme ou la mère porteuse, le lapereau a TOUJOURS la couleur de la lapine qui a donné son NOYAU !</span>';
       }
     }
 </script>
